@@ -1,0 +1,4 @@
+source,day,mild,medium,severe
+cnr-road-dataset,0.79,0.9,0.86,1.05
+cracks-and-potholes-in-road,0.53,0.64,0.72,0.86
+pothole600,0.88,1.09,1.33,1.68
