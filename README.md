@@ -1,12 +1,10 @@
-# CP2-SAM2: Does SAM still outline potholes in the dark?
+# CP2-SAM: Does SAM still outline potholes in the dark?
 
 A zero-shot benchmark for a final-year project. It asks how well SAM's pothole masks hold up as images get darker, and which low-light fix works best for road damage. There is no training and no new photos: only public datasets and released weights are used.
 
 This project replaces an earlier version that measured pothole size with an ArUco marker and YOLO-seg ([capstone-sample](https://github.com/hahahahahangyu/capstone-sample), branch `milestone-3-yolo-seg`). That direction was dropped because a marker on the road isn't practical.
 
 **Status (2026-12-08): all experiments are finished.** The results below are final; what is left is the report.
-
-**Results page:** open [`results/all_results_page.html`](results/all_results_page.html) in a browser. It compares all five methods, RobustSAM included, under every condition, with a filter for each image source.
 
 ## What was tested
 
@@ -247,19 +245,17 @@ RobustSAM minus SAM by source (grouped-bootstrap 95% CI):
 
 | What | Where |
 |---|---|
-| Darkness, full run | `results/tables_all/`, notes in [`research_notes/results_2026-12-01_full.md`](research_notes/results_2026-12-01_full.md) |
+| Darkness, full run | `results/tables_all/` |
 | Real night, box prompt | `results/tables_all_nightbox/` |
-| RobustSAM's effects | `results/tables_effects/`, notes in [`research_notes/results_effects.md`](research_notes/results_effects.md) |
+| RobustSAM's effects | `results/tables_effects/` |
 | 3-point prompt (extra) | `results/benchmark_3pt.csv`, `results/tables_3pt/` (incl. `empty_rate.csv`), 60-image check `results/diag_3pt.csv` |
 | Why RobustSAM returns empty masks | `results/diag_empty/cases.csv`, `demo_check.csv` (overlay PNGs are git-ignored; rerun the script to make them) |
 | 3-point prompt under RobustSAM's effects | `results/benchmark_3pt_effects.csv`, `results/tables_3pt_effects/` (incl. `vs_sam_by_source_both_prompts.csv`, box and 3 points) |
 | 60-image check, all conditions | `results/diag_3pt_conditions/rows.csv`, `summary.csv` |
 | Size comparison and real night, paired | `results/tables_size_night/` (`size_gap.csv`, `size_gap_by_source_day.csv`, `night_box.csv`; `*_group` columns count each group once) |
-| Data behind the results page | `results/page_data/` |
-| First run and noise ablation | `results/tables/`, `results/ablation_noise.csv`, notes in [`research_notes/results_2026-11-19.md`](research_notes/results_2026-11-19.md) |
-| Repeat-image groups | `data/groups/`, notes in [`research_notes/grouping_2026-12-01.md`](research_notes/grouping_2026-12-01.md) |
-
-The original plan and statistics are in [`research_notes/benchmark_design.md`](research_notes/benchmark_design.md).
+| Extra per-condition tables | `results/page_data/` |
+| First run and noise ablation | `results/tables/`, `results/ablation_noise.csv` |
+| Repeat-image groups | `data/groups/` |
 
 ## Layout
 
@@ -286,10 +282,8 @@ scripts/
   check_env.py               loads every model once (run after setup)
 data/manifests/              image lists (potholemix_all.csv is the full run)
 data/groups/                 repeat-image groups and hand corrections
-docs/RUN_ON_CLOUD.md         step-by-step guide for the cloud GPU run
 cloud/                       GPU setup and run scripts (run_full.sh is the full run)
-results/                     raw CSVs, tables, figures, results pages
-research_notes/              design, results notes, handoff
+results/                     raw CSVs, tables, figures
 legacy/capstone-sample/      original sam_baseline.py + prepare_potholemix.py (reference only)
 ```
 
@@ -305,7 +299,7 @@ export POTHOLEMIX_ROOT="$HOME/Documents/fyp datasets/SHREC2022/Pothole-Mix/potho
 python scripts/benchmark.py --methods sam clahe gamma --limit 5 --out results/smoke.csv
 ```
 
-**Cloud GPU:** follow [`docs/RUN_ON_CLOUD.md`](docs/RUN_ON_CLOUD.md). In short:
+**Cloud GPU:**
 
 ```bash
 bash cloud/setup_gpu.sh
