@@ -1,0 +1,11 @@
+term,coef,ci_lo,ci_hi,p
+Intercept,0.0204,-0.03629,0.07709,0.4806
+source=cracks-and-potholes-in-road,0.0627,0.005019,0.1204,0.03313
+source=pothole600,-0.1871,-0.2579,-0.1163,2.255e-07
+level=mild,-0.2858,-0.3141,-0.2575,4.334e-87
+level=medium,-0.3451,-0.3769,-0.3134,9.815e-101
+level=severe,-0.3676,-0.3957,-0.3396,9.985e-146
+log_size,0.2081,0.1797,0.2365,8.922e-47
+log_size:level=mild,0.02178,-0.005666,0.04923,0.1199
+log_size:level=medium,0.05297,0.01945,0.0865,0.001956
+log_size:level=severe,0.1219,0.08438,0.1594,1.915e-10

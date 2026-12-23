@@ -1,0 +1,13 @@
+left_out,level,n,groups,diff,ci_lo,ci_hi
+cnr-road-dataset,day,2064,631,-0.04901,-0.06944,-0.0313
+cnr-road-dataset,mild,2064,631,-0.3457,-0.3737,-0.3149
+cnr-road-dataset,medium,2064,631,-0.4163,-0.4446,-0.3853
+cnr-road-dataset,severe,2064,631,-0.4588,-0.4893,-0.4276
+cracks-and-potholes-in-road,day,662,262,-0.01096,-0.04453,0.01043
+cracks-and-potholes-in-road,mild,662,262,-0.3306,-0.4048,-0.2659
+cracks-and-potholes-in-road,medium,662,262,-0.3491,-0.4153,-0.2825
+cracks-and-potholes-in-road,severe,662,262,-0.2871,-0.3461,-0.2229
+pothole600,day,1488,409,-0.07025,-0.09079,-0.05113
+pothole600,mild,1488,409,-0.3433,-0.3649,-0.3192
+pothole600,medium,1488,409,-0.4303,-0.4522,-0.408
+pothole600,severe,1488,409,-0.5179,-0.5349,-0.5004

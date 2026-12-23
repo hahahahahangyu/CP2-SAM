@@ -55,6 +55,17 @@ DEFAULT_CONFIG = REPO / "configs" / "levels.json"
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
 LV_RANGES = {"alpha": (0.9, 1.0), "beta": (0.5, 1.0), "gamma": (1.5, 5.0)}
 
+# The 3 degradation levels (values live in configs/levels.json; I_dark = beta * (alpha * I) ** gamma).
+# All three share the same noise: sigma_s = 0.08, sigma_c = 0.03 (CBDNet midpoints).
+#
+#   level   alpha  beta  gamma  mean luma  matches NPD dark subset
+#   mild    0.95   0.90  2.41   0.210      p75 (0.210)
+#   medium  0.95   0.75  2.93   0.146      median (0.146)
+#   severe  0.95   0.50  5.00   0.087      ~p27 (p25 = 0.081 unreachable: gamma capped at 5.0
+#                                          by the Lv et al. range, and the noise floor)
+#
+# Pothole Mix daylight baseline mean luma: 0.561.
+
 
 @dataclass(frozen=True)
 class Level:

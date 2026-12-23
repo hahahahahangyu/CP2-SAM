@@ -1,0 +1,9 @@
+order,stage,added,R2,R2_change,F_change_p,cluster_wald_p,n
+source > size > darkness > size x darkness,1,source,0.02551,0.02551,5.393e-48,9.322e-07,8428
+source > size > darkness > size x darkness,2,size,0.2301,0.2046,0,3.988e-211,8428
+source > size > darkness > size x darkness,3,darkness,0.4919,0.2618,0,1.043e-229,8428
+source > size > darkness > size x darkness,4,size x darkness,0.5069,0.015,2.018e-54,8.672e-10,8428
+size > source > darkness > size x darkness,1,size,0.169,0.169,0,1.111e-77,8428
+size > source > darkness > size x darkness,2,source,0.2301,0.06112,1.829e-140,8.497e-16,8428
+size > source > darkness > size x darkness,3,darkness,0.4919,0.2618,0,1.043e-229,8428
+size > source > darkness > size x darkness,4,size x darkness,0.5069,0.015,2.018e-54,8.672e-10,8428
