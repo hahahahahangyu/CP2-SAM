@@ -113,7 +113,7 @@ These steps start NightPatch. You don't need the datasets for it.
 ### 1. Download the project
 
 ```bash
-git clone https://github.com/hahahahahangyu/CP2-SAM.git NightPatch
+git clone https://github.com/hahahahahangyu/NightPatch.git
 cd NightPatch
 ```
 
