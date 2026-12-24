@@ -1,12 +1,17 @@
-"""Gradio demonstration: SAM vs RobustSAM on one road photograph under nine conditions.
+"""NightPatch: SAM vs RobustSAM on one road photograph under nine conditions (Gradio demo).
 
     python demo/app.py            # then open http://127.0.0.1:7860
 
-1. Open app   - what the app does, and which models are loaded on which device.
-2. Upload     - load a photo, click two opposite corners of a box around one pothole,
-                trace the pothole outline with the brush, pick conditions and methods.
-3. Results    - every condition x method mask with its IoU against the traced outline,
-                the time per mask, a bar chart and a download of all results.
+1. Open app        - what the app does, and which models are loaded on which device. Start goes on.
+2. Upload & prompt - load a photo, click two opposite corners of a box around one pothole (Undo box
+                     takes back the last corner), trace the pothole outline with the brush, and pick
+                     the conditions and methods. Run segmentation unlocks only when every step is done.
+3. Results         - a short conclusion that ranks the methods (Best, Moderate, Worst), every
+                     condition x method mask with its IoU against the traced outline, the time per mask,
+                     a bar chart and a download of all results.
+
+The pages can only be reached in order, and each page has a Day mode / Night mode switch.
+The look (theme, CSS, HTML pieces) is in demo/ui.py.
 
 The app reuses the benchmark code unchanged (scripts/darken.py, scripts/methods.py and,
 through demo/effects_worker.py, scripts/degrade.py), so each mask is produced exactly
@@ -35,6 +40,8 @@ import pandas as pd
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+
+import ui  # noqa: E402  (demo/ui.py)
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
@@ -72,19 +79,14 @@ LOAD_SEC = time.time() - _t0
 EFFECTS_OK = DEGRADE_PY.exists()
 
 
-def model_status() -> str:
-    rows = [f"Device: **{DEVICE}**  (models loaded in {LOAD_SEC:.1f} s)", ""]
-    rows.append("| Component | Status |")
-    rows.append("|---|---|")
-    rows.append("| SAM ViT-B (sam_b.pt) | ready |")
-    rows.append("| RobustSAM-B (robustsam_checkpoint_b.pth) | "
-                + ("ready |" if "robustsam" in _avail else "**missing**: put the checkpoint in weights/ |"))
-    rows.append("| Zero-DCE (Epoch99.pth) | ready |")
-    rows.append("| CLAHE, adaptive gamma | ready |")
-    rows.append("| Darkness levels (configs/levels.json) | ready |")
-    rows.append("| RobustSAM effects (.venv-degrade) | "
-                + ("ready |" if EFFECTS_OK else "**missing**: the five effects will be skipped |"))
-    return "\n".join(rows)
+def model_rows():
+    """(component, ready, text shown when it is missing) for the Models loaded card."""
+    return [("SAM ViT-B (sam_b.pt)", True, ""),
+            ("RobustSAM-B (robustsam_checkpoint_b.pth)", "robustsam" in _avail, "missing: put the checkpoint in weights/"),
+            ("Zero-DCE (Epoch99.pth)", True, ""),
+            ("CLAHE, adaptive gamma", True, ""),
+            ("Darkness levels (configs/levels.json)", True, ""),
+            ("RobustSAM effects (.venv-degrade)", EFFECTS_OK, "missing: the five effects will be skipped")]
 
 
 # ------------------------------------------------------------------ helpers
@@ -129,13 +131,39 @@ def traced_mask(editor_value, shape) -> np.ndarray:
     return m
 
 
+def drawn_mask(editor_value, shape) -> np.ndarray:
+    """Pixels covered by the brush strokes themselves (before filling), at the photo's size."""
+    m = np.zeros(shape[:2], bool)
+    for layer in (editor_value or {}).get("layers") or []:
+        if layer is None:
+            continue
+        layer = np.asarray(layer)
+        if layer.ndim == 3 and layer.shape[2] == 4:
+            if layer.shape[:2] != shape[:2]:
+                layer = cv2.resize(layer, (shape[1], shape[0]), interpolation=cv2.INTER_NEAREST)
+            m |= layer[..., 3] > 0
+    return m
+
+
 def strokes_px(editor_value, shape) -> int:
     """Number of pixels covered by the brush strokes themselves (before filling)."""
-    n = 0
-    for layer in (editor_value or {}).get("layers") or []:
-        if layer is not None and np.asarray(layer).ndim == 3 and np.asarray(layer).shape[2] == 4:
-            n += int((np.asarray(layer)[..., 3] > 0).sum())
-    return n
+    return int(drawn_mask(editor_value, shape).sum())
+
+
+def outline_closed(gt: np.ndarray, drawn: np.ndarray) -> bool:
+    """True when the outline can be filled.
+
+    A closed line encloses pixels that the brush did not touch, however tight it is round the pothole.
+    A pothole painted in solidly also counts: its middle is much further from the edge than a line's is.
+    """
+    if not gt.any():
+        return False
+    if not drawn.any():  # only the flattened image came back; trust the fill
+        return True
+    if int((gt & ~drawn).sum()) >= 10:
+        return True
+    dt = cv2.distanceTransform(drawn.astype(np.uint8), cv2.DIST_L2, 3)[drawn]
+    return float(dt.max()) > 2.4 * max(float(np.median(dt)), 0.5)
 
 
 def draw_box(rgb, box, corner=None):
@@ -238,67 +266,94 @@ def bar_chart(df):
     conds = [c for c in df.condition.unique()]
     methods = [m for m in df.method_key.unique()]
     fig, ax = plt.subplots(figsize=(11, 3.6), dpi=110)
+    fig.patch.set_alpha(0); ax.set_facecolor("none")  # transparent, so it suits day and night mode
+    grey = "#8a93ad"
     width = 0.8 / len(methods)
     for j, m in enumerate(methods):
         vals = [df[(df.condition == c) & (df.method_key == m)].iou.iloc[0] for c in conds]
         ax.bar(np.arange(len(conds)) + (j - (len(methods) - 1) / 2) * width, vals, width * 0.9,
                color=METHOD_COLOURS[m], label=METHOD_LABELS[m])
     ax.set_xticks(range(len(conds)), conds)
-    ax.set_ylim(0, 1); ax.set_ylabel("IoU")
-    ax.grid(axis="y", color="#e5e7eb"); ax.set_axisbelow(True)
+    ax.set_ylim(0, 1); ax.set_ylabel("IoU", color=grey)
+    ax.tick_params(colors=grey)
+    ax.grid(axis="y", color=grey, alpha=0.3); ax.set_axisbelow(True)
     for s in ("top", "right"):
         ax.spines[s].set_visible(False)
-    ax.legend(ncol=len(methods), loc="upper center", bbox_to_anchor=(0.5, 1.18), frameon=False)
+    for s in ("left", "bottom"):
+        ax.spines[s].set_color(grey)
+    leg = ax.legend(ncol=len(methods), loc="upper center", bbox_to_anchor=(0.5, 1.18), frameon=False)
+    for t in leg.get_texts():
+        t.set_color(grey)
     fig.tight_layout()
     return fig
 
 
 # ------------------------------------------------------------------ callbacks
+EMPTY_STATUS = ui.status_html([(False, "Image: not loaded yet"), (False, "Box: not drawn yet"),
+                               (False, "Outline: not drawn (trace it in Step 2)"),
+                               (False, "Run is locked until every step is done")])
+
+
 def on_upload(img):
     if img is None:
-        return gr.update(), None, None, None, "Load a road photograph to begin.", gr.update(interactive=False)
+        return gr.update(), None, None, None
     rgb = np.asarray(img)[..., :3].copy()
-    note = ""
     h, w = rgb.shape[:2]
     if max(h, w) > MAX_SIDE:  # large phone photos run out of GPU memory (Zero-DCE works at full size)
         s = MAX_SIDE / max(h, w)
         rgb = cv2.resize(rgb, (round(w * s), round(h * s)), interpolation=cv2.INTER_AREA)
-        note = f" (resized from {w} x {h})"
+        gr.Info(f"The photo was resized from {w} x {h} to {rgb.shape[1]} x {rgb.shape[0]} px.")
     editor = {"background": rgb, "layers": [], "composite": rgb}
-    msg = f"Image: {rgb.shape[1]} x {rgb.shape[0]} px{note}\nStep 1: click one corner of the pothole, then the opposite corner."
-    return rgb, rgb, editor, None, msg, gr.update(interactive=False)  # show the resized photo so clicks use its pixels
+    return rgb, rgb, editor, None  # show the resized photo so clicks use its pixels
 
 
 def on_click(orig, state, evt: gr.SelectData):
     if orig is None:
-        return gr.update(), state, "Load a photograph first."
+        return gr.update(), state
     x, y = evt.index
-    if state is None or state.get("box") is not None:
+    if state is None or state.get("box") is not None or state.get("corner") is None:
         state = {"corner": (x, y), "box": None}
-        return draw_box(orig, None, (x, y)), state, f"First corner at ({x}, {y}). Click the opposite corner."
+        return draw_box(orig, None, (x, y)), state
     (ax_, ay) = state["corner"]
     box = [min(ax_, x), min(ay, y), max(ax_, x), max(ay, y)]
     if box[2] - box[0] < 4 or box[3] - box[1] < 4:
-        return gr.update(), state, "That box is too small; click the opposite corner again."
-    state = {"corner": None, "box": box}
-    return draw_box(orig, box), state, (f"Box: x {box[0]}-{box[2]}, y {box[1]}-{box[3]} "
-                                        f"({box[2] - box[0]} x {box[3] - box[1]} px)\n"
-                                        "Step 2: trace the pothole outline on the right with the brush.")
+        gr.Warning("That box is too small; click the opposite corner again.")
+        return gr.update(), state
+    return draw_box(orig, box), {"corner": None, "box": box, "first": (ax_, ay)}
+
+
+def undo_box(orig, state):
+    """Take back the last corner: a finished box goes back to its first corner, a first corner is removed."""
+    if orig is None or not state:
+        return gr.update(), state
+    if state.get("box"):
+        first = state.get("first")
+        if first:
+            return draw_box(orig, None, first), {"corner": first, "box": None}
+    return orig, None
 
 
 def check_ready(orig, state, editor, conds, methods):
+    """Status lines and whether Run segmentation is unlocked. Called after every change on page 2."""
     if orig is None:
-        return "Load a road photograph to begin.", gr.update(interactive=False)
+        return EMPTY_STATUS, gr.update(interactive=False)
     box = state.get("box") if state else None
+    corner = state.get("corner") if state else None
     gt = traced_mask(editor, orig.shape)
-    lines = [f"Image: {orig.shape[1]} x {orig.shape[0]} px",
-             f"Box: {box if box else 'not drawn yet'}",
-             f"Outline: {'filled, ' + format(int(gt.sum()), ',') + ' px' if gt.any() else 'trace it on the right (checked again when you press Run)'}"]
-    # The editor sends its strokes to the server with a delay, so the outline is checked for certain in run().
-    ok = bool(box) and bool(conds) and bool(methods)
+    closed = outline_closed(gt, drawn_mask(editor, orig.shape))
+    lines = [(True, f"Image: {orig.shape[1]} x {orig.shape[0]} px"),
+             (bool(box), f"Box: {box}" if box else
+              "Box: first corner placed, click the opposite corner" if corner else "Box: not drawn yet"),
+             (closed, f"Outline: closed and filled, {int(gt.sum()):,} px" if closed else
+              "Outline: not closed yet, draw it all the way round" if gt.any() else "Outline: not drawn (trace it in Step 2)")]
+    ok = bool(box) and closed and bool(conds) and bool(methods)
     if ok:
-        lines.append(f"Ready to run {len(conds)} x {len(methods)} = {len(conds) * len(methods)} masks")
-    return "\n".join(lines), gr.update(interactive=ok)
+        lines.append((True, f"Ready to run {len(conds)} x {len(methods)} = {len(conds) * len(methods)} masks"))
+    elif not conds or not methods:
+        lines.append((False, "Pick at least one condition and one method"))
+    else:
+        lines.append((False, "Run is locked until every step is done"))
+    return ui.status_html(lines), gr.update(interactive=ok)
 
 
 def run(orig, state, editor, conds, methods, progress=gr.Progress(), key=None):
@@ -306,7 +361,7 @@ def run(orig, state, editor, conds, methods, progress=gr.Progress(), key=None):
     gt = traced_mask(editor, orig.shape)
     if not gt.any():
         raise gr.Error("Trace the pothole outline on the right before running: it is needed to compute the IoU.")
-    if gt.sum() < 2 * strokes_px(editor, orig.shape):
+    if not outline_closed(gt, drawn_mask(editor, orig.shape)):
         raise gr.Error("The outline is not closed. Draw it all the way round the pothole, so that it can be filled.")
     # Seeds for the noise and effects come from the photo itself, so the same photo always gives the
     # same degraded images. verify_demo.py passes the benchmark image name instead.
@@ -344,9 +399,7 @@ def run(orig, state, editor, conds, methods, progress=gr.Progress(), key=None):
     df = pd.DataFrame(rows)
     grid = compose_grid(cells, conds, methods, ious)
     # summary
-    mean_by = df.groupby("method").iou.mean().sort_values(ascending=False)
-    lines = [f"**Best method on this photo: {mean_by.index[0]} (mean IoU {mean_by.iloc[0]:.2f})**", "",
-             f"Traced outline: {int(gt.sum()):,} px; box {box}."]
+    lines = [f"Traced outline: {int(gt.sum()):,} px; box {box}."]
     if "Day" in set(df.condition):
         day = df[df.condition == "Day"].set_index("method").iou
         drops = (df.set_index("method").iou - day.reindex(df.method).values).groupby([df.method.values, df.condition.values]).min()
@@ -367,84 +420,123 @@ def run(orig, state, editor, conds, methods, progress=gr.Progress(), key=None):
             z.writestr(f"masks/{c}_{m}.png", buf.tobytes())
         ok, buf = cv2.imencode(".png", gt.astype(np.uint8) * 255)
         z.writestr("traced_outline.png", buf.tobytes())
-    return (grid, "\n".join(lines), times, bar_chart(df), str(out_zip), gr.Tabs(selected="results"))
+    return (grid, "\n".join(lines), times, bar_chart(df), str(out_zip),
+            ui.conclusion_html(df, METHOD_LABELS, METHOD_COLOURS))
 
 
 # ------------------------------------------------------------------ layout
-with gr.Blocks(title="Pothole segmentation in the dark") as demo:
-    gr.Markdown("# Pothole Segmentation in the Dark: SAM vs RobustSAM\n"
-                "Upload a road photo, draw a box around one pothole and trace its outline. The app darkens and "
-                "degrades the photo, runs every method and compares each mask with your outline.")
-    orig_s, box_s = gr.State(None), gr.State(None)
-    with gr.Tabs(selected="open") as tabs:
-        with gr.Tab("1. Open app", id="open"):
-            with gr.Row():
-                with gr.Column(scale=3):
-                    gr.Markdown(
-                        "### About\n"
-                        "This app tests how two promptable segmentation models outline a pothole when the "
-                        "photograph is dark or degraded. **Five methods** receive the same box prompt: SAM, "
-                        "CLAHE + SAM, adaptive gamma + SAM, Zero-DCE + SAM and RobustSAM. **Nine conditions** are "
-                        "applied: the original photo, three calibrated darkness levels (Mild, Medium, Severe) and "
-                        "RobustSAM's own low light, fog, motion blur, rain and resample blur.\n\n"
-                        "### How to use it\n"
-                        "1. Open **Upload** and load a road photograph.\n"
-                        "2. Click two opposite corners of a box around one pothole.\n"
-                        "3. Trace the pothole's outline with the brush on the right; a closed outline is filled.\n"
-                        "4. Press **Run segmentation**. Each mask is scored by its IoU with your outline.")
-                with gr.Column(scale=2):
-                    gr.Markdown("### Models loaded")
-                    gr.Markdown(model_status())
-                    start = gr.Button("Start", variant="primary")
-        with gr.Tab("2. Upload & prompt", id="upload"):
-            with gr.Row():
-                with gr.Column(scale=4):
-                    img_in = gr.Image(label="Step 1 · Load a photo, then click two opposite corners of a box",
-                                      type="numpy", sources=["upload", "clipboard"], height=440)
-                with gr.Column(scale=4):
-                    editor = gr.ImageEditor(label="Step 2 · Trace the pothole outline (brush)", type="numpy",
-                                            sources=[], transforms=[], height=440, layers=False,
-                                            brush=gr.Brush(colors=["#ef4444"], default_color="#ef4444",
-                                                           default_size=3, color_mode="fixed"),
-                                            eraser=gr.Eraser(default_size=12))
-                with gr.Column(scale=3):
-                    conds_in = gr.CheckboxGroup([c[0] for c in CONDITIONS], value=[c[0] for c in CONDITIONS],
-                                                label=f"Conditions to run ({len(CONDITIONS)})")
-                    meths_in = gr.CheckboxGroup([METHOD_LABELS[m] for m in _avail],
-                                                value=[METHOD_LABELS[m] for m in _avail],
-                                                label=f"Methods ({len(_avail)})")
-                    status = gr.Textbox(label="Status", lines=5, interactive=False,
-                                        value="Load a road photograph to begin.")
-                    with gr.Row():
-                        run_btn = gr.Button("Run segmentation", variant="primary", interactive=False)
-                        clear_btn = gr.Button("Clear")
-        with gr.Tab("3. Results", id="results"):
-            with gr.Row():
-                with gr.Column(scale=4):
-                    gr.Markdown("**Masks under every condition** (blue: mask, red: your outline, "
-                                "yellow: box; IoU with your traced outline under each image)")
-                    grid_out = gr.Image(show_label=False, interactive=False, show_download_button=True)
-                with gr.Column(scale=2):
-                    summary = gr.Markdown(label="Summary")
-                    times_out = gr.Dataframe(label="Time per mask on this device", interactive=False)
-                    dl = gr.File(label="Download results (CSV + masks)")
-                    again = gr.Button("← Try another photo")
-            chart = gr.Plot(label="IoU by condition and method")
+ALL_CONDS = [c[0] for c in CONDITIONS]
+ALL_METHS = [METHOD_LABELS[m] for m in _avail]
 
-    start.click(lambda: gr.Tabs(selected="upload"), None, tabs)
-    again.click(lambda: gr.Tabs(selected="upload"), None, tabs)
-    img_in.upload(on_upload, img_in, [img_in, orig_s, editor, box_s, status, run_btn])
-    img_in.select(on_click, [orig_s, box_s], [img_in, box_s, status]).then(
-        check_ready, [orig_s, box_s, editor, conds_in, meths_in], [status, run_btn])
-    # The editor uploads its layers a moment after a stroke ends, so check again once they have arrived.
-    editor.change(check_ready, [orig_s, box_s, editor, conds_in, meths_in], [status, run_btn])
-    conds_in.change(check_ready, [orig_s, box_s, editor, conds_in, meths_in], [status, run_btn])
-    meths_in.change(check_ready, [orig_s, box_s, editor, conds_in, meths_in], [status, run_btn])
+
+def go(page):
+    """Show one page; the step bar follows. Pages are reached only through the buttons.
+
+    The pages stay in the browser and are only hidden (CSS), so the photo, the box and the traced
+    outline are still there when the user goes back from the results.
+    """
+    return [gr.update(elem_classes=["np-page"] if page == k else ["np-page", "np-off"]) for k in range(3)] + \
+        [ui.stepper_html(page)]
+
+
+with gr.Blocks(title="NightPatch", theme=ui.THEME, css=ui.CSS, head=ui.HEAD, js=ui.LOAD_JS) as demo:
+    orig_s, box_s = gr.State(None), gr.State(None)
+    with gr.Row(elem_id="np-header", equal_height=True):
+        gr.HTML(ui.LOGO_HTML)
+        stepper = gr.HTML(ui.stepper_html(0))
+        theme_btn = gr.Button("Day mode", elem_id="np-theme", size="sm", scale=0, min_width=130)
+
+    # 1. Open app
+    with gr.Column(elem_classes=["np-page"]) as page1:
+        gr.HTML(ui.HERO_HTML)
+        with gr.Row():
+            with gr.Column(scale=3):
+                gr.HTML(ui.ABOUT_HTML)
+                gr.HTML(ui.HOW_HTML)
+            with gr.Column(scale=2, elem_classes="np-card"):
+                gr.HTML(ui.models_html(model_rows(), DEVICE, LOAD_SEC))
+                start = gr.Button("Start  →", variant="primary", size="lg")
+
+    # 2. Upload & prompt
+    with gr.Column(elem_classes=["np-page", "np-off"]) as page2:
+        with gr.Row():
+            with gr.Column(scale=4, elem_classes="np-card"):
+                gr.HTML(ui.stephead(1, "Load a photo, then draw a box", "Click two opposite corners around one pothole."))
+                img_in = gr.Image(show_label=False, type="numpy", sources=["upload", "clipboard"], height=400)
+                with gr.Row():
+                    undo_btn = gr.Button("↶  Undo box", size="sm")
+                    clear_img_btn = gr.Button("Clear image", size="sm")
+                gr.HTML(ui.EXAMPLE_BOX)
+            with gr.Column(scale=4, elem_classes="np-card"):
+                gr.HTML(ui.stephead(2, "Trace the pothole outline", "Draw a closed line all the way round it with the brush."))
+                editor = gr.ImageEditor(show_label=False, elem_id="np-editor", type="numpy", sources=[], transforms=[], height=400,
+                                        layers=False, brush=gr.Brush(colors=["#ef4444"], default_color="#ef4444",
+                                                                     default_size=3, color_mode="fixed"),
+                                        eraser=gr.Eraser(default_size=12))
+                recheck = gr.Button("Check outline", elem_id="np-recheck", elem_classes="np-hidden")
+                gr.HTML(ui.EXAMPLE_OUTLINE)
+            with gr.Column(scale=3, elem_classes="np-card"):
+                gr.HTML(ui.stephead(3, "Choose what to run"))
+                conds_in = gr.CheckboxGroup(ALL_CONDS, value=ALL_CONDS, label=f"Conditions ({len(ALL_CONDS)})")
+                meths_in = gr.CheckboxGroup(ALL_METHS, value=ALL_METHS, label=f"Methods ({len(ALL_METHS)})")
+                status = gr.HTML(EMPTY_STATUS)
+                with gr.Row():
+                    run_btn = gr.Button("Run segmentation", variant="primary", interactive=False, scale=2)
+                    reset_btn = gr.Button("Reset options", scale=1)
+
+    # 3. Results
+    with gr.Column(elem_classes=["np-page", "np-off"]) as page3:
+        with gr.Row(elem_classes="np-card"):
+            with gr.Column(scale=5):
+                conclusion = gr.HTML()
+            with gr.Column(scale=2, min_width=240, elem_classes="np-actions"):
+                edit_btn = gr.Button("Edit conditions / methods")
+                again = gr.Button("Try another photo", variant="primary")
+        with gr.Row():
+            with gr.Column(scale=4, elem_classes="np-card"):
+                gr.HTML('<h3 class="np-h" style="font-size:17px">Masks under every condition <span style="font-family:'
+                        'Inter,sans-serif;font-weight:400;font-size:13px;color:var(--np-muted)">blue: mask · red: your '
+                        'outline · yellow: box · IoU under each image</span></h3>')
+                grid_out = gr.Image(show_label=False, interactive=False, show_download_button=True)
+            with gr.Column(scale=2, elem_classes="np-card"):
+                gr.HTML('<h3 class="np-h" style="font-size:17px">Run details</h3>')
+                summary = gr.Markdown()
+                times_out = gr.Dataframe(label="Time per mask on this device", interactive=False)
+                dl = gr.File(label="Download results (CSV + masks)")
+        with gr.Column(elem_classes="np-card"):
+            gr.HTML('<h3 class="np-h" style="font-size:17px">IoU by condition and method</h3>')
+            chart = gr.Plot(show_label=False)
+
+    pages = [page1, page2, page3, stepper]
+    ready_in, ready_out = [orig_s, box_s, editor, conds_in, meths_in], [status, run_btn]
+    theme_btn.click(None, None, None, js=ui.TOGGLE_JS)
+    start.click(lambda: go(1), None, pages, show_progress="hidden")
+    img_in.upload(on_upload, img_in, [img_in, orig_s, editor, box_s]).then(check_ready, ready_in, ready_out, show_progress="hidden")
+    img_in.select(on_click, [orig_s, box_s], [img_in, box_s]).then(check_ready, ready_in, ready_out, show_progress="hidden")
+    undo_btn.click(undo_box, [orig_s, box_s], [img_in, box_s]).then(check_ready, ready_in, ready_out, show_progress="hidden")
+    # The editor uploads its layers a moment after a stroke ends (and after an erase), so the status
+    # and the Run button follow the outline as soon as it arrives.
+    editor.change(check_ready, ready_in, ready_out, show_progress="hidden")
+    # After each brush or eraser stroke the page presses a hidden button (ui.LOAD_JS), which sends the
+    # editor's current layers, so the status and the Run button follow the outline right away.
+    recheck.click(check_ready, ready_in, ready_out, show_progress="hidden")
+    conds_in.change(check_ready, ready_in, ready_out, show_progress="hidden")
+    meths_in.change(check_ready, ready_in, ready_out, show_progress="hidden")
+
+    def clear_image():
+        return None, None, None, None
+
+    clear_img_btn.click(clear_image, None, [img_in, editor, orig_s, box_s], show_progress="hidden").then(
+        check_ready, ready_in, ready_out, show_progress="hidden")
+    reset_btn.click(lambda: (ALL_CONDS, ALL_METHS), None, [conds_in, meths_in])
     run_btn.click(run, [orig_s, box_s, editor, conds_in, meths_in],
-                  [grid_out, summary, times_out, chart, dl, tabs])
-    clear_btn.click(lambda: (None, None, None, None, "Load a road photograph to begin.",
-                             gr.update(interactive=False)),
-                    None, [img_in, editor, orig_s, box_s, status, run_btn])
+                  [grid_out, summary, times_out, chart, dl, conclusion], show_progress_on=[status]).success(
+        lambda: go(2), None, pages, show_progress="hidden")
+    edit_btn.click(lambda: go(1), None, pages, show_progress="hidden")
+    again.click(lambda: go(1), None, pages, show_progress="hidden").then(
+        lambda: (None, None, None, None, ALL_CONDS, ALL_METHS), None,
+        [img_in, editor, orig_s, box_s, conds_in, meths_in], show_progress="hidden").then(
+        check_ready, ready_in, ready_out, show_progress="hidden")
 
 if __name__ == "__main__":
     demo.queue().launch(server_name="127.0.0.1", server_port=int(os.environ.get("PORT", 7860)))
